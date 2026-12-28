@@ -1,0 +1,17 @@
+{
+  "manuscript": "Error certificates for kernel summaries and quantized attention caches",
+  "author": "David LaPierre",
+  "revision": "2026-12-28",
+  "source": "paper/v1/main.tex",
+  "tex_sha256": "33a84d3dd2712b16c6c592af8f62c9ac421b6327d8a9edc97d79e7f8d063e469",
+  "pdf_sha256": "3a86369ebdf9a74a9cd3085305cf30c44d682b88905ab83ba0896d42b123f499",
+  "source_date_epoch": 1798416000,
+  "verification": "VERIFICATION_STATUS.md",
+  "contributions": "PROVENANCE.md",
+  "related_manuscripts": [
+    "Sharp dimension bounds for continuous and linear softmax attention sketches",
+    "Choosing decoded values for softmax attention"
+  ],
+  "overview": "https://github.com/Hatsuwr/approximation-and-recovery",
+  "release": "https://github.com/Hatsuwr/attention-cache-certificates/releases/tag/v1.0.0"
+}

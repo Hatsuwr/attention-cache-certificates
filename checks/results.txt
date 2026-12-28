@@ -1,0 +1,5 @@
+=== mixed-budget-check.py ===
+exact interval: 0.002081422329551 < difference < 0.002081422329554
+=== mixed-budgets.py ===
+Cubic comparison through order 64. Gap bracket at 8/9: 133/729
+All checks passed.

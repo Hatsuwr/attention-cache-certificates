@@ -1,0 +1,17 @@
+{
+  "packed": {
+    "maximum": 0.0019789994625784985,
+    "reject_all": 0,
+    "heads": 3072
+  },
+  "halfcheck": {
+    "maximum": 0.001978421748831839,
+    "reject_all": 0,
+    "heads": 3072
+  },
+  "bytecheck": {
+    "maximum": 0.0019799808111739584,
+    "reject_all": 0,
+    "heads": 3072
+  }
+}

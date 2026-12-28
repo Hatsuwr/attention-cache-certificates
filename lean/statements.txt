@@ -1,0 +1,71 @@
+Cache.cone_iff (x m y : ℝ) : Cache.Cone x m y ↔ ∀ (a b : ℝ), 0 ≤ a → 0 ≤ b → 0 ≤ x * a ^ 2 + m * a * b + y * b ^ 2
+Cache.unit_iff (x m y : ℝ) :
+  Cache.Cone x m y ↔ ∀ (t : ℝ), 0 ≤ t → t ≤ 1 → 0 ≤ x * (1 - t) ^ 2 + m * (1 - t) * t + y * t ^ 2
+Cache.test_iff (b A B G τ : ℝ) (hG : 0 < G) :
+  Cache.Test b A B G τ ↔ ∀ (t : ℝ), 0 ≤ t → t ≤ 1 → b + A * G * t / (1 + (G - 1) * t) - B * t ≤ τ
+Cache.slope.{u_1} {ι : Type u_1} [Fintype ι] (d f : ι → ℝ) (pos : ∃ i, 0 < d i)
+  (pair : ∀ (i j : ι) (t : ℝ), 0 ≤ t → t ≤ 1 → t * d i + (1 - t) * d j = 0 → t * f i + (1 - t) * f j ≤ 0) :
+  ∃ s, ∀ (i : ι), f i ≤ s * d i
+Cache.two_rows.{u_1} {ι : Type u_1} [Fintype ι] (d f p : ι → ℝ) (hp : ∀ (i : ι), 0 ≤ p i) (moment : ∑ i, p i * d i = 0)
+  (pair : ∀ (i j : ι) (t : ℝ), 0 ≤ t → t ≤ 1 → t * d i + (1 - t) * d j = 0 → t * f i + (1 - t) * f j ≤ 0) :
+  ∑ i, p i * f i ≤ 0
+Cache.pair_iff (v l x z u w τ : ℝ) (hu : 0 < u) (hw : 0 < w) :
+  Cache.Test (l - z) (v - l) (x - z) (u / w) τ ↔
+    ∀ (t : ℝ),
+      0 ≤ t → t ≤ 1 → t * (u * (v - (t * x + (1 - t) * z) - τ)) + (1 - t) * (w * (l - (t * x + (1 - t) * z) - τ)) ≤ 0
+Cache.signed_iff_zero.{u_1} {ι : Type u_1} [Fintype ι] (v x u p : ι → ℝ) (τ : ℝ) (hu : ∀ (i : ι), 0 < u i)
+  (hp : ∀ (i : ι), 0 ≤ p i) (one : ∑ i, p i = 1) :
+  Cache.err v x u p ≤ τ ↔ ∑ i, p i * (u i * (v i - ∑ k, p k * x k - τ)) ≤ 0
+Cache.signed_bound.{u_1} {ι : Type u_1} [Fintype ι] (v x u p : ι → ℝ) (τ : ℝ) (hu : ∀ (i : ι), 0 < u i)
+  (hp : ∀ (i : ι), 0 ≤ p i) (one : ∑ i, p i = 1) (pairs : Cache.Pairs v x u τ) : Cache.err v x u p ≤ τ
+Cache.exact_signed.{u_1} {ι : Type u_1} [Fintype ι] (v x u : ι → ℝ) (τ : ℝ) (hu : ∀ (i : ι), 0 < u i) :
+  Cache.Pairs v x u τ ↔ ∀ (p : ι → ℝ), (∀ (i : ι), 0 ≤ p i) → ∑ i, p i = 1 → Cache.err v x u p ≤ τ
+Cache.test_mono {b A B g G τ : ℝ} (ha : 0 ≤ A) (hg : 0 < g) (hle : g ≤ G) (h : Cache.Test b A B G τ) :
+  Cache.Test b A B g τ
+Cache.ordered_pairs.{u_1} {ι : Type u_1} (v x u : ι → ℝ) (G : ι → ι → ℝ) (τ : ℝ) (hu : ∀ (i : ι), 0 < u i)
+  (upper : ∀ (i j : ι), u i / u j ≤ G i j) (h : Cache.Ordered v x G τ) : Cache.Pairs v x u τ
+Cache.uniform_signed.{u_1, u_2} {ι : Type u_1} {Q : Type u_2} [Fintype ι] (v x : ι → ℝ) (u : Q → ι → ℝ) (G : ι → ι → ℝ)
+  (τ : ℝ) (hu : ∀ (q : Q) (i : ι), 0 < u q i) (upper : ∀ (q : Q) (i j : ι), u q i / u q j ≤ G i j)
+  (hit : ∀ (i j : ι), ∃ q, u q i / u q j = G i j) :
+  Cache.Ordered v x G τ ↔ ∀ (q : Q) (p : ι → ℝ), (∀ (i : ι), 0 ≤ p i) → ∑ i, p i = 1 → Cache.err v x (u q) p ≤ τ
+Cache.uniform_absolute.{u_1, u_2} {ι : Type u_1} {Q : Type u_2} [Fintype ι] (v x : ι → ℝ) (u : Q → ι → ℝ)
+  (G : ι → ι → ℝ) (τ : ℝ) (hu : ∀ (q : Q) (i : ι), 0 < u q i) (upper : ∀ (q : Q) (i j : ι), u q i / u q j ≤ G i j)
+  (hit : ∀ (i j : ι), ∃ q, u q i / u q j = G i j) :
+  Cache.Ordered v x G τ ∧ Cache.Ordered (-v) (-x) G τ ↔
+    ∀ (q : Q) (p : ι → ℝ), (∀ (i : ι), 0 ≤ p i) → ∑ i, p i = 1 → |Cache.err v x (u q) p| ≤ τ
+Cache.weight_pos.{u_1} {ι : Type u_1} [Fintype ι] (s : Finset ι) (hs : s.Nonempty) (a b : ι → ℝ) :
+  0 < ∑ i, Cache.weight s a b i
+Cache.simplex.{u_1} {ι : Type u_1} [Fintype ι] (s : Finset ι) (hs : s.Nonempty) (a b : ι → ℝ) :
+  (∀ (i : ι), 0 ≤ Cache.prob s a b i) ∧ ∑ i, Cache.prob s a b i = 1
+Cache.realize.{u_1} {ι : Type u_1} [Fintype ι] (a p : ι → ℝ) (hp : ∀ (i : ι), 0 ≤ p i) (one : ∑ i, p i = 1) :
+  ∃ s b, s.Nonempty ∧ Cache.prob s a b = p
+Cache.change_measure.{u_1} {ι : Type u_1} [Fintype ι] (s : Finset ι) (hs : s.Nonempty) (a c b v x : ι → ℝ) :
+  Cache.err v x (fun i => Real.exp (a i - c i)) (Cache.prob s c b) = Cache.value s a b v - Cache.value s c b x
+Cache.radial.{u_2} {E : Type u_2} [NormedAddCommGroup E] [InnerProductSpace ℝ E] (D : E) (R : ℝ) (hR : 0 ≤ R) :
+  ∃ q, inner ℝ (↑q) D = R * ‖D‖
+Cache.signed_pair_test.{u_1, u_2} {ι : Type u_1} {E : Type u_2} [Fintype ι] [NormedAddCommGroup E]
+  [InnerProductSpace ℝ E] (k l : ι → E) (v x : ι → ℝ) (R τ : ℝ) (hR : 0 ≤ R) :
+  Cache.Ordered v x (Cache.factor k l R) τ ∧ Cache.Ordered (-v) (-x) (Cache.factor k l R) τ ↔
+    ∀ (q : E),
+      ‖q‖ ≤ R →
+        ∀ (s : Finset ι),
+          s.Nonempty → ∀ (b : ι → ℝ), |Cache.value s (Cache.scores k q) b v - Cache.value s (Cache.scores l q) b x| ≤ τ
+'Cache.cone_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.unit_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.test_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.slope' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.two_rows' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.pair_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.signed_iff_zero' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.signed_bound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.exact_signed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.test_mono' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.ordered_pairs' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.uniform_signed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.uniform_absolute' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.weight_pos' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.simplex' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.realize' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.change_measure' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.radial' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.signed_pair_test' depends on axioms: [propext, Classical.choice, Quot.sound]

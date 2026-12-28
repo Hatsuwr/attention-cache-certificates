@@ -1,0 +1,708 @@
+\newcommand{\DoNotLoadEpstopdf}{}
+\documentclass[11pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,amsmath,amsthm,amssymb,booktabs,microtype}
+\usepackage{tikz}
+\usepackage[margin=0.97in,headheight=14pt]{geometry}
+\usepackage{hyperref}
+\definecolor{ink}{HTML}{163B55}
+\definecolor{sea}{HTML}{00675D}
+\definecolor{rust}{HTML}{993D14}
+\definecolor{pale}{HTML}{EBF4F3}
+\hypersetup{pdftitle={Error certificates for kernel summaries and quantized attention caches},pdfauthor={David LaPierre},pdfsubject={Numerical analysis and machine learning},
+ colorlinks=true,linkcolor=ink,citecolor=sea,urlcolor=sea}
+\makeatletter
+\def\ps@articlehead{%
+ \def\@oddhead{\color{ink}\small\itshape Certifying attention caches\hfil\normalfont\small David LaPierre}%
+ \let\@evenhead\@oddhead
+ \def\@oddfoot{\hfil\small\thepage\hfil}\let\@evenfoot\@oddfoot}
+\makeatother
+\pagestyle{articlehead}
+\setlength{\emergencystretch}{2em}
+\setlength{\parindent}{1.2em}
+\raggedbottom
+\clubpenalty=10000
+\widowpenalty=10000
+\displaywidowpenalty=10000
+\allowdisplaybreaks[1]
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{example}[theorem]{Example}
+\newtheorem{remark}[theorem]{Remark}
+\newcommand{\R}{\mathbb R}
+\newcommand{\E}{\mathbb E}
+\newcommand{\eps}{\varepsilon}
+\newcommand{\tr}{\operatorname{tr}}
+\newcommand{\rank}{\operatorname{rank}}
+\newcommand{\arx}[1]{\href{https://arxiv.org/abs/#1}{arXiv:#1}}
+\newcommand{\norm}[1]{\left\lVert #1\right\rVert}
+\newcommand{\op}{\mathrm{op}}
+\newcommand{\diag}{\operatorname{diag}}
+\newcommand{\TV}{\operatorname{TV}}
+\newcommand{\nys}{Nystr\"om}
+\newcommand{\one}{\mathbf 1}
+\title{\vspace{-1.7em}\color{ink}Error certificates for kernel summaries\\and quantized attention caches}
+\author{David LaPierre\\[-2pt]\small ORCID \href{https://orcid.org/0009-0008-7307-922X}{0009-0008-7307-922X}}
+\date{\normalsize 28 December 2026\enspace\textperiodcentered\enspace\href{https://github.com/Hatsuwr/attention-cache-certificates/releases/tag/v1.0.0}{Code, Lean and experiments}\enspace\textperiodcentered\enspace\href{https://github.com/Hatsuwr/approximation-and-recovery}{Series overview}}
+\begin{document}
+\maketitle
+\begin{abstract}
+How much can a compressed cache change a softmax attention output on a new query? For caches retaining every token, we give a signed two-row test for simultaneous key and value errors. It is exact over a query ball, all nonempty masks and arbitrary finite row biases shared by both evaluations. Separate error budgets for blocks can fail when the blocks are combined. In a relaxation we obtain the sharp uniform factor $9/8$ for the resulting loss. For kernel summaries, clipping gives a bound from a Gram residual even when projected scores are negative. We also bound the error at every prefix of a causal construction. At the $1/4$ and $3/4$ starts in each book, low-precision tokens used $35.5\%$ to $35.8\%$ fewer bytes than an exact-key baseline. A kernel test at the $1/2$ and $3/4$ starts retained every block. On two small language models, packing reduced frozen payload and metadata by about $18.7\%$ relative to FP16. Retaining a recovery copy raised frozen storage to $2.81$ times FP16. We observed no speedup.
+\end{abstract}
+
+\section{The local approximation problem}
+\label{sec:model}
+
+A cache can look accurate on every query used to build it and still fail on a new query that singles out a neglected key. Conversely, a cache that cannot reproduce all the scores may still answer every query accurately. We study both effects by asking for a bound on the output over a declared set of queries and visible tokens.
+
+Let \(q,k_i\in\R^d\), \(v_i\in\R^{d_v}\), and \(\beta>0\). A mask specifies a nonempty set \(I\) of visible rows. With biases \(b_i\), define
+\begin{equation}\label{eq:model}
+ s_i=\beta q^\top k_i+b_i,\qquad
+ a_i=e^{s_i},\qquad D=\sum_{i\in I}a_i,\qquad
+ F(q,I)=\frac{\sum_{i\in I}a_i v_i}{D}.
+\end{equation}
+We call \(s_i\) a logit and \(a_i\) a score. In scalar arguments \(v_i,F\) denote a single coordinate. Unless specified, the mask and supplied biases are the same for the original and compressed computations. Vector norms are Euclidean. Radii and error tolerances are nonnegative.
+
+\paragraph{Error units.}
+For each coordinate fix an original interval \([L,U]\) containing its visible source values. For \(\Delta=U-L>0\) the normalized error is \(|F-\widehat F|/\Delta\). For \(\Delta=0\) require the exact constant and count its error as zero. Intervals are fixed by the declared source, including the full history when specified. Decoding cannot change them. We separate error in the mathematical representation, evaluated in exact reals, from the additional error of finite arithmetic.
+
+\paragraph{Two ways to store the past.}
+A kernel summary may discard the original rows. Its guarantee is tied to the masks the summaries support, such as the current prefix, or unions of completed blocks and exact live rows. A token-preserving cache keeps a decoded key and value for each row. A simultaneous error bound on these rows can cover every nonempty subset with the same range and query bounds. Either storage rule needs a verified alternative, recovery or abstention when a sufficient test fails. A failed test alone does not establish an inaccurate answer.
+
+\paragraph{Results and scope.}
+Section~\ref{sec:kernel} gives a posteriori and uniform tests for kernel summaries. Appendix~\ref{app:cache} describes a compact realization for completed blocks. Section~\ref{sec:tokens} gives the signed test for a supplied cache and quantifies the cost of mixing allocations. Section~\ref{sec:panel} uses recorded model inputs. Section~\ref{sec:device} measures repeated decoding, including cases where a conservative test requires the original rows. One companion study \cite{lpQuery} uses the first set of fixed inputs to ask how much of the current query must be known. Here the decoder has the full query. A second study \cite{lpChoose} asks how to choose decoded values for given keys.
+\paragraph{Related work.}
+Randomly pivoted Cholesky \cite{rpc} and WildCat \cite{wild} motivate our projection analysis. Approximate linear dependence dictionaries \cite{ald,sun} and running feature sums \cite{linear} precede the causal construction. Polynomial feature methods such as Based and TaylorShift \cite{based,tshift} also avoid forming a full score matrix. Here the reference throughout is the exponential softmax in \eqref{eq:model}. Appendix~\ref{app:cases} explains why we use a trace estimate in place of a disputed operator-norm step in an earlier analysis of WildCat.
+
+Architectural and factorization approaches include GQA, Palu and multi-head latent attention \cite{gqa,palu,mla}. Quantization methods include KIVI and KVQuant \cite{kivi,kvquant}. Recent work treats runtime error bounds, fetch decisions and the effect of key offsets \cite{calver,witcert,verkv,keywi,offset}. Song et al.\ \cite{firstlayer} study how the direction and layer of key errors affect model accuracy. Laus et al.\ \cite{transform} analyze expected distortion under a white-noise model. RateQuant \cite{rateq} optimizes bit allocation across heads under a distortion model. The retained-state certificate of \cite{retained} bounds per-query error and guides refinement of value precision. Penumbra \cite{penumbra} uses quantized shadow keys to certify the mass skipped in sparse attention. Our token tests retain every row and bound the change in the normalized output. Ataei \cite{ataei} studies certification under input perturbations. Our joint tests use the decoded rows and a specified set of queries. We use the sharp total-variation bound of Cohen and Fausti \cite{cohenfausti} with the probability convention for total variation.
+
+He and Yu \cite{heyu} study how a compressed history responds to common future appends. Two histories with the same current output may have different normalizing masses, so the same new token can change their outputs by different amounts. Their kernel rank bound assumes uniform relative accuracy of the kernel. The fixed-ratio obstruction in \cite{lpQuery} tests normalized outputs on one bank. The guard in Section~\ref{sec:device} includes a common live suffix in each comparison. It gives no guarantee for histories that have diverged.
+
+\section{Clipped outputs from kernel summaries}\label{sec:kernel}
+
+In this section take \(b_i=0\). For \(h(y,x)=\exp(\beta y^\top x)\) use the Hilbert feature map \(\phi(x)\) with tensor degrees \(\sqrt{\beta^\ell/\ell!}\,x^{\otimes\ell}\) for \(\ell\ge0\). Its inner product is \(h\) and \(\norm{\phi(x)}=e^{\beta\norm x^2/2}\). Partition the visible rows into nonempty blocks \(b\) and an optional exact live set. For center \(c_b\), scale \(t_b>0\) and query anchor \(u_b\), set
+\begin{equation}\label{eq:center}
+ \xi_i=(k_i-c_b)/t_b,\quad y_b=t_b(q-u_b),\quad
+ C_b=e^{\beta q^\top c_b},\quad w_i=e^{\beta u_b^\top(k_i-c_b)} .
+\end{equation}
+Then \(a_i=C_b w_i h(y_b,\xi_i)\). With an orthogonal projector \(P_i\) define
+\[
+ \widehat a_i=C_b w_i\langle\phi(y_b),P_i\phi(\xi_i)\rangle,\qquad
+ E_i=C_b w_i\norm{(I-P_i)\phi(y_b)}\norm{(I-P_i)\phi(\xi_i)} .
+\]
+Here and below \(I\) in an operator expression denotes the identity. Orthogonality and Cauchy--Schwarz give \(|a_i-\widehat a_i|\le E_i\). An exact live score has error zero. A common pivot span gives the usual \nys{} approximation in a block, but rows may also have different projectors. In either case the approximated scores can be negative.
+
+\begin{theorem}[Clipping a realized approximation]\label{thm:clip}
+Let \(N=\sum_i a_i v_i\), \(\widehat N=\sum_i\widehat a_i v_i\), \(\widehat D=\sum_i\widehat a_i\). For \(\widehat D>0\) clip \(\widehat N/\widehat D\) to \([L,U]\). Otherwise clip zero. Denote the result by \(z\). With block sizes \(n_b\), arithmetic means \(\bar k_b\), and exact live mass \(D_{\rm live}\), put
+\[
+ D_*=\max\left\{\sum_b n_b e^{\beta q^\top\bar k_b}+D_{\rm live},
+                              \ \widehat D-\sum_i E_i\right\}.
+\]
+Then \(D\ge D_*>0\) and
+\begin{equation}\label{eq:diam}
+ |F-z|\le \Delta\min\left\{1,\frac{\sum_i E_i}{D_*}\right\}.
+\end{equation}
+For \(\widehat D>0\) one also has
+\begin{equation}\label{eq:value}
+                       |F-z|\le D_*^{-1}\sum_i E_i|v_i-z| .
+\end{equation}
+\end{theorem}
+
+\begin{proof}
+Jensen's inequality within blocks and the score errors give the two lower bounds on \(D\). For \(\widehat D>0\) the interval projection gives \((F-z)(\widehat N-z\widehat D)\le0\). Multiply
+\[
+ D(F-z)=\widehat N-z\widehat D+\sum_i(a_i-\widehat a_i)(v_i-z)
+\]
+by the sign of \(F-z\) to obtain \eqref{eq:value}. Both outputs are in the interval, so \eqref{eq:diam} follows. For \(\widehat D\le0\), \(\sum_i E_i\ge D-\widehat D\ge D\), and the range bound suffices.
+\end{proof}
+
+The proof uses any valid upper bounds for the score errors. To apply \eqref{eq:value} without keeping rows, group terms with common \(P_i=P\) and common parameters in \eqref{eq:center}. For \(s_i=w_i\norm{(I-P)\phi(\xi_i)}\) store \(W=\sum s_i\) and the two moments \(M_j=\sum s_i v_i^j\), \(j=1,2\), per coordinate. The group contributes at most
+\[
+ C_b\norm{(I-P)\phi(y_b)}\sqrt{W(M_2-2zM_1+z^2W)}
+\]
+to the numerator by weighted Cauchy--Schwarz. The test holds after a data-dependent number of pivots. Appendix~\ref{app:cases} shows why \(\widehat D>0\) is required for \eqref{eq:value}.
+
+\subsection{Uniform error from a trace estimate}
+
+For a fixed bank of \(n=\sum_b n_b\) rows with no live segment, subtract the \emph{global} arithmetic key mean. The common multiplier cancels. Use zero anchors, no further centering and one projector \(P_b\) per block. For the rescaled keys in \eqref{eq:center} put
+\[
+ G_b=(h(\xi_i,\xi_j))_{i,j\in b},\qquad
+ T_b=\sum_{i\in b}\norm{(I-P_b)\phi(\xi_i)}^2,\qquad
+ L_b=e^{\beta t_b^2Q^2/2}.
+\]
+Thus \(T_b\) is the trace of the positive semidefinite residual Gram matrix.
+
+\begin{proposition}\label{prop:uniform}
+The largest normalized coordinate error \(Z\), taking the supremum over all \(\norm q\le Q\) for the realized projection, satisfies
+\begin{equation}\label{eq:uniform}
+ Z\le\frac1n\sum_b L_b\sqrt{n_b T_b},\qquad
+ Z^2\le\frac1n\sum_b L_b^2 T_b.
+\end{equation}
+\end{proposition}
+\begin{proof}
+Global centering gives \(D\ge n\) by Jensen, and the block-mean floor in Theorem~\ref{thm:clip} is also at least \(n\). Bound each query residual norm by \(L_b\). Cauchy--Schwarz first within blocks and then across blocks gives the two estimates. Constant coordinates are exact under clipping.
+\end{proof}
+
+Independently centering different blocks requires retaining their respective multipliers. Also, a small relative residual trace by itself need not give small error if the query radius grows. See Appendix~\ref{app:cases}.
+
+For randomly pivoted Cholesky \cite{rpc}, at a nonzero residual \(R\) choose \(i\) with probability \(R_{ii}/\tr R\), replace \(R\) by \(R-R_{:i}R_{i:}/R_{ii}\) and stop at zero. Subtracting the rank-one term projects the current residual features off the selected residual ray. Induction identifies the final trace with \(T_b\) for the selected pivot span. Write \(\tau_s(G)\) for the eigenvalue sum after the first \(s\).
+
+If \(\E T_b\le c_b'\tau_{s_b}(G_b)\), then \(\E Z^2\le n^{-1}\sum_b L_b^2c_b'\tau_{s_b}(G_b)\). If instead \(T_b\le c_b'\tau_{s_b}(G_b)\) with probability at least \(1-\delta_b\) in each block, the same right side bounds \(Z^2\) except with probability at most \(\sum_b\delta_b\). Neither conclusion requires independence across blocks. In particular the supremum in \eqref{eq:uniform} is taken before expectation.
+
+For example, the sequential pivot estimates in \cite[Theorems 1--2]{lpPivot} give the following sufficient integer budgets, each capped at \(n_b\).
+\[
+ \begin{array}{ll}
+ \text{mean trace, } c_b'=2 &
+        \lfloor111s_b/25\rfloor,\\[2pt]
+ \text{one run, } c_b'=1+\eps &
+        2s_b+\left\lceil9(10s_b+\log(1/\delta_b))/\eps\right\rceil .
+ \end{array}
+\]
+Here \(1\le s_b\le n_b\), \(0<\eps\le1\), \(0<\delta_b<1\). The new step in this application is the transfer to the realized clipped output.
+
+\paragraph{If the whole block is available.}
+There is a second way to apply \eqref{eq:uniform}. In block $b$ write $n_b=s_b+j_b+o_b$, with $s_b,o_b\ge1$ and $j_b\ge0$ integers. Allow a selector to inspect the entire Gram matrix and keep the best $s_b+j_b$ columns for residual trace. The finite volume bound in \cite[Theorem~1]{lpColumns} gives
+\[
+ T_b\le U_b\tau_{s_b}(G_b),\qquad
+ U_b=\frac{o_b(s_b+j_b+1)}{(j_b+o_b)(j_b+1)} .
+\]
+Indeed the squared residual feature norms sum to the trace of the Schur residual, using the Moore--Penrose inverse if necessary. The complex bound applies to real Gram matrices as well. For a zero tail, select a spanning subset and pad. Thus $Z^2\le n^{-1}\sum_b L_b^2 U_b\tau_{s_b}(G_b)$ deterministically for this choice. The bound does not include the cost of finding the best columns. Sharpness for general positive semidefinite inputs need not hold for these exponential Grams or for the clipped output.
+
+\paragraph{A restriction in the other direction.}
+Under the preceding assumptions of global centering and no live rows, for this fixed bank and mask let $\mathcal L_j(F)$ denote the infimal worst normalized error for the exact attention map from $j$ linear measurements of $q$ and an arbitrary fixed readout. Suppose the projectors are onto pivot spans with $p\ge1$ distinct pivot indices in total. Then
+\[
+ \mathcal L_{p-1}(F)\le Z,\qquad
+ n\mathcal L_{p-1}(F)^2\le\sum_b L_b^2 T_b .
+\]
+To see this, each projected score is a fixed linear combination of inner products with the pivot features. After the common centering these inner products are $\exp(\beta q^\top(k_j-\bar k))$ for pivot indices $j$, even when the scales $t_b$ differ. Divide every score by the same positive pivot exponential. Only the $p-1$ differences of pivot logits remain, and the clipped readout is unchanged, including when the denominator is nonpositive. Apply \eqref{eq:uniform} for the second inequality.
+
+\paragraph{A restriction on the clipped pivot output.}
+Consider the signed keys $\pm 8.7e_j$ for $1\le j\le12$, a unit query ball, zero biases, $\beta=1$ and all rows visible. For each of the first seven axes, one output coordinate takes values $1,0$ on its positive and negative keys and $1/2$ elsewhere. At error $0.15$ the minimum number of retained keys depends on both the information and the readout. An unrestricted decoder needs twelve raw exponentials or thirteen weights normalized over the retained subset. A fixed ratio of affine functions of the retained exponentials, clipped to $[0,1]$ with zero output at a nonpositive denominator, needs all twenty-four \cite[\emph{Fixed ratios of retained scores} and the following example]{lpQuery}. The subset is fixed before the query.
+
+The last restriction applies to fixed weighted subset attention and to the clipped pivot output. For a retained pivot $j$ in the block of row $i$, \eqref{eq:center} gives
+\[
+ C_b w_i h(y_b,\xi_j)=e^{\beta u_b^\top(k_i-k_j)}e^{\beta q^\top k_j}.
+\]
+Thus even with fixed centers, anchors and positive scales the projected scores are fixed linear combinations of the original pivot exponentials. Count any exact live scores among the retained keys. The bound holds for each fixed choice of pivots, with the worst query taken after that choice. It does not cover a gate or fallback with further query information, or a new random choice evaluated only in expectation at each query.
+
+\subsection{A causal dictionary with projections fixed on arrival}
+
+Fix a center \(c\), positive \(R,Q\), arrival keys with \(\norm{k_i-c}\le R\), and queries with \(\norm q\le Q\). Use \(t^2=R/Q\), \(A=\beta RQ\), \(\xi_i=(k_i-c)/t\), \(y=tq\) and zero anchor. After removing the common multiplier the exact scores are in \([e^{-A},e^A]\).
+
+Maintain an orthonormal dictionary. Accept a new pivot if its squared feature distance to the current span exceeds \(\theta>0\). Use its coordinates in the possibly enlarged span for this arrival. On growth append a zero row to the previous summary, so earlier keys keep their original projections. In detail, with \(L_p L_p^\top\) the Gram factor of the accepted pivots \(S\), solve \(L_p f=h(\xi_S,\xi_i)\) for the arrival coordinates and add \(f(1,v_i^\top)\) to the summary. The query uses the same solve with \(y\) in place of \(\xi_i\). Multiplication by the summary gives the denominator and numerators. These triangular solves are the Gram--Schmidt coordinates of the features in pivot order. An empty dictionary gives zero approximate sums.
+
+\begin{theorem}[Every nonempty prefix]\label{thm:causal}
+The clipped normalized error is at most \(\min(1,e^{3A/2}\sqrt\theta)\) for every query in the ball and every nonempty prefix. For an integer \(m\ge0\), let
+\[
+    s=\binom{d+m}{m},\qquad
+    \delta_m(A)=\sum_{\ell>m}A^\ell/\ell!
+                \le e^A A^{m+1}/(m+1)! .
+\]
+If \(\theta\ge2\sqrt{e^A\delta_m(A)}\), the total number of pivots is strictly less than \(2s\), independently of arrival order and stream length.
+\end{theorem}
+\begin{proof}
+An accepted feature has zero residual on arrival. Every other arrival has residual norm at most \(\sqrt\theta\), and the query feature norm is at most \(e^{A/2}\). Apply Theorem~\ref{thm:clip} with the lower bound \(e^{-A}\) per score.
+
+Suppose \(2s\) pivots were accepted. Their coordinate matrix in acceptance order is triangular and its squared determinant exceeds \(\theta^{2s}\). Its squared Frobenius norm is at most \(2s e^A\). Truncate the symmetric tensor expansion through degree \(m\) and project it into the final dictionary. This gives a rank-at-most-\(s\) approximation with squared error at most \(2s\delta_m(A)\), since the retained tensor space has dimension \(s\). The smallest \(s\) squared singular values therefore sum to at most \(2s\delta_m(A)\). Arithmetic--geometric mean on the two halves bounds the squared determinant by \((2e^A)^s(2\delta_m(A))^s\le\theta^{2s}\), a contradiction.
+\end{proof}
+
+With \(j<2s\) pivots, store the pivot keys, triangular factor and \(j\)-by-\((1+d_v)\) summary, together with the center and running extrema. This uses \(O(s^2+s(d+d_v))\) real words and the same order of work per step with unit-cost exponential and square root. Rank-one Cholesky extension costs \(O(j^2)\).
+
+For a horizon \(N\), take \(m=\lceil\log N\rceil\) and the threshold at equality. If \(d=o(\log N)\), \(d_v=N^{o(1)}\) and \(A=O((\log N)^\alpha)\) for fixed \(0\le\alpha<1\), then
+\[
+ \log s\le d\log(e(m+d)/d)=o(\log N),\qquad
+ \log\delta_m(A)\le-(1-\alpha)\log N\log\log N+O(\log N)
+\]
+by the binomial and factorial bounds. This gives \(N^{o(1)}\) real words and \(N^{-\omega(1)}\) normalized error. The conclusion concerns the current prefix as each row arrives. It requires neither a later arbitrary subset of discarded rows nor a fixed bit precision.
+
+\subsection{Completed blocks}
+
+One can instead freeze each finished block using a common pivot set, keep the live suffix exact and support unions of complete blocks. Appendix~\ref{app:cache} proves a cancellation-sensitive bound based on just the denominator and two endpoint-weighted value channels per nonconstant coordinate. It gives the stored coefficients and a way to change the scale of the certificate without changing the returned answer. A sharper query residual bound uses the exact interpolation equations at the pivots. If a recovery copy of discarded rows is retained, its storage is additional.
+\section{Keeping every token}\label{sec:tokens}
+
+From here on absorb the inverse temperature into the query or into the keys as indicated. We use \(s_i=y^\top k_i+b_i\) and \(\widehat s_i=y^\top\widehat k_i+b_i\). Write \(E_i=\widehat k_i-k_i\), \(p_i=e^{s_i}/\sum_j e^{s_j}\), and similarly for \(\widehat p_i\). Each decoded row remains present. Hence tests on all rows or all pairs remain available under arbitrary nonempty masks within the tested bank, with the declared ranges fixed.
+
+\begin{theorem}[Logit oscillation and value error]\label{thm:osc}
+Set \(W=\max_i y^\top E_i-\min_i y^\top E_i\) over visible rows. Then
+\[
+ \TV(p,\widehat p)=\tfrac12\sum_i|p_i-\widehat p_i|
+                  \le\tanh(W/4)\le W/4.
+\]
+For source and decoded values in \([L,U]\) with \(|\widehat v_i-v_i|\le\eta\Delta\), \(0\le\eta\le1\),
+\[
+       |F-\widehat F|\le\Delta\bigl(\eta+(1-\eta)\tanh(W/4)\bigr).
+\]
+\end{theorem}
+\begin{proof}
+The oscillation \(W\) is the Hilbert projective distance of the two probability vectors. The first inequality is the finite case of \cite[Theorem 5.1]{cohenfausti} with the convention above. Directly, \(\widehat p\) is obtained by tilting \(p\) by \(X_i=e^{y^\top E_i}\). Write \(a=\min X_i,b=\max X_i,M=\E_p X\). If \(a=b\), the laws agree. Otherwise the chord majorant of \(|X-M|\) on \([a,b]\) gives
+\[
+ \frac{\E_p|X-M|}{2M}\le\frac{(M-a)(b-M)}{M(b-a)}
+ \le\frac{\sqrt b-\sqrt a}{\sqrt b+\sqrt a} .
+\]
+The maximum at \(M=\sqrt{ab}\) is attained by a law on the two endpoints. The common mass \(\sum_i\min(p_i,\widehat p_i)=1-\TV(p,\widehat p)\) incurs at most \(\eta\Delta\) per unit, the rest at most \(\Delta\). This proves the output bound.
+\end{proof}
+
+On a ball \(\norm y\le Q\), \(W\le Q\max_{ij}\norm{E_i-E_j}\). In particular \(\norm{E_i}\le2\kappa/Q\) for \(Q>0\) gives normalized error at most \(\eta+\kappa\). At \(Q=0\) the logit error vanishes. Raw rows have displacement zero and must be included when testing cross-row differences.
+
+\subsection{A signed test using the actual decoded values}
+
+Normalize original values to \([0,1]\) in a nonconstant coordinate. Write \(x_i\) for decoded values in the same units, allowing values outside the interval. For two rows order them so that \(v_h\ge v_l\). Put
+\[
+ A=v_h-v_l,\qquad B=x_h-x_l,\qquad b=v_l-x_l,\qquad
+ G\ge e^{Q\norm{E_h-E_l}}.
+\]
+The ratio of the original high-to-low odds to the decoded odds lies in \([1/G,G]\). In a relaxation let the decoded mass \(t\) on \(h\) vary freely. For fixed \(t\), the largest original minus decoded output is
+\[
+                  b+\frac{AGt}{1+(G-1)t}-Bt .
+\]
+
+\begin{proposition}[Signed pair test]\label{prop:signed}
+For a tolerance \(\tau\), set \(c=\tau-b,\ c_1=c-A+B,\ M=c+B-G(A-c)\). The last expression is at most \(\tau\) for every \(0\le t\le1\) if and only if
+\begin{equation}\label{eq:signed}
+ c,c_1\ge0\quad\text{and}\quad
+             (M\ge0\ \text{or}\ M^2\le4cGc_1).
+\end{equation}
+Testing all pairs and singleton endpoints, then complementing both sets of values and reordering for the reverse sign, suffices for the actual absolute error bound on all masks in the bank.
+With exact $G=\exp(Q\norm{E_h-E_l})$ on each pair these tests are also necessary for a bound holding for every $\norm y\le Q$, every nonempty mask and every vector of finite row biases shared by the two evaluations.
+\end{proposition}
+\begin{proof}
+Multiply by the positive denominator to get
+\(c(1-t)^2+Mt(1-t)+Gc_1t^2\ge0\).
+At the endpoints this requires the two nonnegative coefficients. In the interior divide by \((1-t)^2\) and use \(t/(1-t)\ge0\) to obtain \eqref{eq:signed}, including zero coefficients.
+
+For many rows freeze their positive true-to-decoded tilt factors and the decoded mean. Over decoded probabilities with this mean, the true mean is a ratio of linear functions with positive denominator. On a segment it lies between its endpoint values, so an extreme point of this slice of the simplex attains its maximum. The probability sum and fixed mean leave at most two positive components at an extreme point. Tilting on that pair is covered by the tested ratio. Complementing the values negates the difference.
+
+For necessity, isolate the two rows. A query maximizing $y^\top(E_l-E_h)$ achieves the upper tilt $G$. Take $y=0$ when the errors coincide. With the query fixed, varying $b_h-b_l$ produces any interior decoded mass $t$ while preserving the tilt. Singleton masks supply the endpoints. Apply the same argument after complementing the values.
+\end{proof}
+
+\paragraph{When cancellation matters.}
+With a prescribed mask and fixed biases the test can be conservative. Take two equal keys, zero biases and original scalar values $0,1$ in the fixed interval $[0,1]$. Swap the two values. With both rows visible the mean stays at $1/2$ for every query. With either row alone the error is one. The test detects the singleton error even if the only allowed mask is the full one. If finite shared biases instead vary without bound, the full-mask supremum equals the supremum over all nonempty masks in the same error units. For a fixed query and submask, keep the biases on that submask and send all other biases to $-\infty$ in both evaluations. The two means converge to their submask means. The reverse inequality follows by inclusion. These distinctions also affect the complexity of choosing values \cite{lpChoose}.
+
+\paragraph{Checking the inequalities.}
+For a rational implementation take an outward \(G=P/S\) with positive integers \(P,S\) and check \((SM)^2\le4cPSc_1\) when \(M<0\). For \(0\le u<2\), \(e^u\le(2+u)/(2-u)\) by comparing logarithmic derivatives. Actual decoded words must satisfy the test. Evaluating logits and the returned mean in finite arithmetic requires a separate error allowance.
+
+\subsection{Different allocations across blocks}\label{sec:mixed}
+
+Return to clipped values in \([0,1]\). Write \(\delta_i=\widehat s_i-s_i\). If row \(i\) has \(|\delta_i|\le2\kappa_i\) and \(|v_i-\widehat v_i|\le\eta_i\), its own budget is \(\kappa_i+\eta_i\). The following envelope explains why two successful local checks can fail when their rows are used together. We allow arbitrary probability masses, admissible tilts \(\widehat p_i=p_i e^{\delta_i}/\sum_j p_j e^{\delta_j}\) and values obeying the bounds.
+
+
+\begin{proposition}[Sharp relaxed envelope for heterogeneous splits]\label{heterosharp}
+Allow all allocations \(\kappa_i,\eta_i\ge0\), \(\kappa_i+\eta_i\le\tau\le1\), over finite banks. The sharp absolute error in the preceding relaxation is
+\[
+ {\cal H}(\tau)=
+ \begin{cases}
+ \tau,&(1-\tau)e^{2\tau}\le1,\\[2pt]
+ 1-\dfrac{2\sqrt{(1-\tau)e^{2\tau}}-(2-\tau)}{e^{2\tau}-1},
+       &(1-\tau)e^{2\tau}>1 .
+ \end{cases}
+\]
+For \(0<\tau\le1\),
+\[
+       {\cal H}(\tau)<\tfrac98\tau,\qquad
+       \lim_{\tau\downarrow0}{\cal H}(\tau)/\tau=\tfrac98 .
+\]
+Thus a per-row budget \(8T/9\) permits arbitrary mixing at any normalized target \(0<T\le1\). No larger constant fraction works uniformly in this relaxation. For \(\tau=0.00198\), the value lies strictly between \(0.00222676474364992\) and \(0.00222676474364993\) by rational exponential and square-root bounds. The maximum needs at most two rows.
+\end{proposition}
+\begin{proof}
+For fixed probabilities \(p_i,\widehat p_i\) the largest one-sided value error is, by optimizing each in-range pair separately,
+\[
+ {\rm TV}(p,\widehat p)+\sum_i\min(p_i,\widehat p_i)\eta_i .
+\]
+If \(p_i\ge\widehat p_i\), its \(i\)-th linear value term can attain \(p_i-\widehat p_i+\widehat p_i\eta_i\) by taking the first value to be one. If \(p_i<\widehat p_i\), it can attain \(p_i\eta_i\) by taking the second to be zero. Complementing both values treats the reverse error. Write \(t_i=e^{\delta_i}\), \(M=\sum_i p_i t_i\) and \(\widehat p_i=p_it_i/M\). With \(t_i,\eta_i,M\) fixed, the objective is linear in \(p_i\) under the total mass and tilt moment equalities. An extreme point has support at most two, so it suffices to consider one or two rows. Zero mass is permitted in the relaxation.
+
+For the low/high tilt pair let \(p\) be original low-row mass and \(q\) its decoded mass. At fixed budgets the optimal discrepancy is \(p+(1-p)\eta_2-q(1-\eta_1)\), maximized by \(\eta_i=\tau-\kappa_i\) and extreme tilts separated by \(2(\kappa_1+\kappa_2)\). Put \(x=1-p,\ b=1-\tau,\ c_i=b+\kappa_i\). Then the error is \(1-c_1q-c_2x\), where
+\[
+ q=\frac{p}{p+(1-p)e^{2(\kappa_1+\kappa_2)}},\qquad
+ qx=(1-q)(1-x)e^{-2(\kappa_1+\kappa_2)}.
+\]
+The feasible \((q,x)\) pairs have interchange symmetry, so the maximum over \(p\) is symmetric in \(\kappa_1,\kappa_2\). At fixed \(p,\kappa_2\), differentiation with respect to \(\kappa_1\) gives the second derivative of the objective
+\(4q(1-q)[1-c_1(1-2q)]\ge0\), because \(0\le c_1\le1\). Taking the maximum over \(p\) preserves convexity, and symmetry gives the same endpoint reduction for \(\kappa_2\). Thus both budgets may be chosen at corners of the box \([0,\tau]^2\).
+The corners \((0,0)\) and \((\tau,\tau)\) give respectively \(\tau\) and \(\tanh\tau\le\tau\). At the remaining mixed corner \((0,\tau)\), put \(a=e^{2\tau}\). Maximize the error by minimizing \(g(x)=x+b(1-x)/(1+(a-1)x)\) on \([0,1]\). Since \(g'(x)=1-ba/[1+(a-1)x]^2\), the minimum is \(b\) if \(ba\le1\), and otherwise is \([2\sqrt{ba}-(1+b)]/(a-1)\) at \(x=(\sqrt{ba}-1)/(a-1)\in(0,1)\). The cases \(\tau=0,1\) use the direct endpoint bounds. Expansion at zero of the mixed expression gives \(9\tau/8+O(\tau^2)\). The constructions use feasible one- or two-row masses, tilts and in-range values in the unrestricted model, establishing sharpness there.
+
+For the strict upper bound write $t=\tau>0$. The first branch is immediate and \({\cal H}\le1\) suffices for $t>8/9$. On the second branch with $t\le8/9$, rearrangement gives the equivalent inequality
+\[
+       (2-t)\cosh t-\tfrac54 t\sinh t < 2\sqrt{1-t}.
+\]
+The left side is at most $P(t)=2-t-t^2/4-t^3/2$. Indeed every remaining odd coefficient is negative, and at degree $2j$ the coefficient is $(2-5j/2)/(2j)!$ for $j\ge2$. Finally
+\[
+  4(1-t)-P(t)^2=t^3\left(\tfrac32-\tfrac{17}{16}t-\tfrac14t^2-\tfrac14t^3\right)>0,
+\]
+since the bracket decreases and is positive at $8/9$.
+\end{proof}
+
+
+\paragraph{A test for fixed allocations.}
+For an original coordinate range \(\Delta>0\) and current radius \(Q\), let \(D_b\) bound the Euclidean key displacement of each row in block \(b\) and \(E_b\) its absolute value error in this coordinate. Use \(\kappa_b=QD_b/2\), \(e_b=E_b/\Delta\). Include raw and live rows, with their actual bounds.
+
+\begin{proposition}[Joint block test]\label{livexfer}
+Suppose \(0\le e_b\le\tau<1\) for every block. The relaxation allowing any number of rows of the given block types has error at most \(\tau\) precisely when each pair \(b,c\), including \(b=c\), satisfies
+\begin{equation}\label{eq:blocktest}
+ e^{2(\kappa_b+\kappa_c)}-1
+  \le \frac{\big(\sqrt{(1-e_b)(\tau-e_c)}+
+                   \sqrt{(1-e_c)(\tau-e_b)}\big)^2}{(1-\tau)^2}.
+\end{equation}
+In particular this is sufficient for the actual bank.
+\end{proposition}
+\begin{proof}
+The value optimization in Proposition~\ref{heterosharp} gives the worst signed error
+\[
+              1-\sum_i (1-e_i)\min(p_i,\widehat p_i),
+\]
+where each row uses its block type. The same two-constraint argument reduces the maximization to two rows. Let \(G=e^{2(\kappa_b+\kappa_c)}\), \(A=1-e_b\), \(B=1-e_c\), \(C=1-\tau\). Holding decoded mass \(x\) on the row with higher original-to-decoded tilt fixed, its overlap mass is \(x\) and the low row's is at least \((1-x)/(1+(G-1)x)\). The extreme ratio \(G\) attains this bound. Thus we need
+\[
+          A\frac{1-x}{1+(G-1)x}+Bx\ge C\qquad(0\le x\le1).
+\]
+Put \(z=x/(1-x)\), \(a=A-C\), \(b'=B-C\). Clearing denominators in the interior gives
+\[
+           a+[a+b'-C(G-1)]z+G b' z^2\ge0 .
+\]
+The endpoints are safe. The quadratic test of Proposition~\ref{prop:signed} gives
+\(C(G-1)\le a+b'+2\sqrt{G ab'}\), or
+\(\sqrt G\le(\sqrt{ab'}+\sqrt{AB})/C\). Squaring and simplifying gives \eqref{eq:blocktest}, symmetric in the two types.
+\end{proof}
+
+\begin{example}[Mixing two grids]\label{ex:mixed}
+Two individually valid budgets can fail together even for binary32 decoded rows. Let \(y=13e_1\) and use a mask displaying one interior row in each of two blocks. Masked rows supply the declared value extrema \(0,1\) in both. Only the first key component is nonzero. The first key is exact. The second block uses a symmetric 16-bit grid of \(65{,}536\) equally spaced levels between \(-B\) and \(B\), endpoints present on masked rows. The zero key rounds up to the positive central level \(B/65535\). Value grids have \(2^j\) equally spaced levels in \([0,1]\), \(j=8,9\) respectively. Use nearest levels, rounded to binary32. The following are IEEE 754 words in hexadecimal.
+\[
+\begin{array}{c|cccc}
+ \text{block}&k&\widehat k&v&\widehat v\\\hline
+ 1&\texttt{3dad12dd}&\texttt{3dad12dd}&\texttt{3f7f7f7f}&\texttt{3f7efeff}\\
+ 2&0&\texttt{391e17ce}&\texttt{3a804020}&0
+\end{array}
+\]
+Here \(B=\texttt{411e1730}\) in the same convention. The value codes are \(254\) and \(0\). Each block meets its own \(0.00198\) quota. In the first, \(|v_1-\widehat v_1|\le99/50000\). In the second, \(v_2\le1/1000\) and \(13\widehat k_2/2\le98/100000\). Yet, putting \(s=13k_1,\ a=13\widehat k_2\),
+\[
+ 0.002081422329551<
+ \frac{e^s v_1+v_2}{e^s+1}-\frac{e^s\widehat v_1}{e^s+e^a}
+ <0.002081422329554.
+\]
+For a rational check, sum the exponential series through degree 24 for each \(x=s,a\), with upper remainder \(x^{25}/(25!(1-x/26))\). Both means increase in \(e^s\), while the decoded mean decreases in \(e^a\). Use opposite enclosure endpoints when subtracting. The error exceeds \(1/500\) before serving arithmetic.
+\end{example}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm,font=\small]
+\draw[ink,thin] (0,0)--(12,0);
+\foreach \a in {0,2,...,12}{\draw[ink,thin] (\a,-.055)--(\a,.055);}
+\draw[sea] (1.2,0)--(1.2,.64);
+\fill[sea] (1.2,0) circle (2pt);
+\node[sea,align=center,anchor=south] at (1.2,.64) {Block budget\\\(0.00198\)};
+\draw[ink] (2,0)--(2,-.64);
+\fill[ink] (2,0) circle (2pt);
+\node[ink,align=center,anchor=north] at (2,-.64) {Output target\\\(0.002\)};
+\draw[rust] (5.257,0)--(5.257,.64);
+\fill[rust] (5.257,0) circle (2pt);
+\node[rust,align=center,anchor=south] at (5.257,.64) {Two grids together\\\(0.00208142\ldots\)};
+\draw[ink] (11.071,0)--(11.071,-.64);
+\fill[ink] (11.071,0) circle (2pt);
+\node[ink,align=center,anchor=north] at (11.071,-.64) {Relaxed maximum\\\(0.00222676\ldots\)};
+\end{tikzpicture}
+\caption{Error in units of the original range. Each tick is \(0.00005\). The two allocations in Example~\ref{ex:mixed} each pass their local test. Together they exceed even the target including the arithmetic reserve. The last marker gives the sharp envelope over all allowed splits in Proposition~\ref{heterosharp}.}
+\label{fig:quota}
+\end{figure}
+\section{What survives on fixed attention inputs?}\label{sec:panel}
+
+We report aggregate measurements on individual attention calls. The query study \cite[\emph{Tests on fixed attention banks}]{lpQuery} uses the same first panel for information lower bounds. Its dimension tests and the storage comparisons here share inputs and answer different questions. The accompanying code regenerates the matched storage tests at the $1/4$ and $3/4$ starts (eight queries per record) and the Gram screens at the $1/2$ and $3/4$ starts from separately obtained checkpoints and texts identified by checksums. No model arrays or book texts are included. We distinguish this replay from the additional checks on the first set alone.
+
+\paragraph{Inputs.}
+For each of TinyStories-8M, TinyStories-28M and DistilGPT2 \cite{wide}, use the six books in \cite{books} in order. Remove the header through the Project Gutenberg start line and take a 1,024-token window starting at \(\lfloor N/4\rfloor\) of the \(N\) tokens. Cycle through zero-based (layer, head) pairs \((0,0),(4,8),(6,15)\) in each TinyStories checkpoint and \((0,0),(3,6),(5,11)\) in DistilGPT2. Use unscaled dot products in the first two models and divide both keys and queries by \(d^{1/4}\) in the third. Use no additional biases.
+
+Each record consists of \(n=176\) initial key and value rows and eight later queries, at positions \(512+73i\), \(0\le i<8\), in binary32. We test these queries against just the stored block. Original coordinate ranges are those of all 176 rows. For a normalized query map \(s(Wu+c)\) with \(\norm u\le\sqrt p\) at model width \(p\) and positive scale \(s\), the architecture bound is \(s(\sqrt p\norm{W}_{\op}+\norm c)\), absorbing gains and centering into the map. Integer upper bounds \(Q\) were assigned before selecting the storage depths, including the score scaling.
+\[
+ \begin{array}{c|rrrrrr}
+ d=16&13&15&27&13&15&27\\
+ d=32&17&24&18&17&24&18\\
+ d=64&17&19&25&17&19&25
+ \end{array}
+\]
+Admission tests the norm of the actual finite query. All 144 passed. Depth selection used the source rows and the ceilings. These first passages were used in developing the formats.
+
+\paragraph{Matched storage.}
+Reserve \(0.00198\) for the real model and \(0.00002\) for arithmetic, in units of the original range. In one format keep binary32 keys and allow \(0.00198\) value error. In the other require \(Q\max_i\norm{E_i}/2\le0.00098\) for key errors and at most \(0.001\) value error, sufficient by Theorem~\ref{thm:osc}. The masks and query domain of a served call must satisfy the chosen test. Mixing the two allocations needs a joint check.
+
+Each quantized column stores its binary32 extrema \(a,b\). For \(t\) bits use the nearest code on \(a+(b-a)j/(2^t-1)\), rounding ties up, using zero for a constant column. Compute in binary64 and round decoded rows to binary32 before testing. Keys in the second format use the first uniform depth from 8 through 24 that passes, giving 16 bits on fifteen records and 17 on three. A 12-byte header records format, dimensions, radius and depths. Each quantized array adds \(8d\) bytes of endpoints followed by packed row-major codes. The two sizes are \(12+8d+5nd\) and \(12+16d+\lceil nd(t+9)/8\rceil\) bytes.
+\begin{center}
+\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Format & Total bytes & In-ball passes & Outside passes\\
+\midrule
+Exact keys, 8-bit values &596,952&234/234&18/18\\
+16- or 17-bit keys, 9-bit values &383,384&234/234&0/18\\
+\bottomrule
+\end{tabular}
+\end{center}
+The difference is \(213{,}568\) bytes, or about \(35.78\%\) of the first format. The in-ball column includes 90 additional probes, both signs on the first and last axes and one random direction rounded inward per record. At norm \(Q+1\) the lossy-key guard abstained every time. Exact keys need no displacement guard. Each format rejected 72 malformed inputs. The largest reported upper bounds from outward arithmetic checks on served inputs were \(0.001980759646\) and \(0.001975148794\), respectively. These are finite checks. The row tests alone certify the real-model component over the ball.
+
+\paragraph{A policy that retained every block.}
+A separate evaluation on the same three checkpoints took 1,024 tokens starting halfway through each book, with 512 initial tokens. For all global heads use Appendix~\ref{app:cache} with the Gram test, \(\beta=1\), block means as key center and query anchor, and maximum centered norms \(R_k,Q_b\). Use \(t_b^2=R_k/Q_b\) when \(R_k Q_b\in[10^{-9},12]\). Require \(\max_i|\log w_i|\le14\). Choose pivots maximizing \(w_i^2R_{ii}\) and try ranks \(16,32,64,128,256\), requiring a storage saving and \(\eta_b e^{R_kQ_b/2}\le0.04\). Of the 1,200 blocks, 1,158 exceeded the upper product cutoff. The other 42 exhausted the ranks. Thus this policy gave no saving and no evidence about the quality of a compressed head on those inputs.
+
+\paragraph{Changing the passage.}
+Before evaluating a second set we fixed the start at \(\lfloor3N/4\rfloor\), retaining all 18 model--book pairs, heads, allocations, guards and selection rules. These windows are disjoint from the earlier ones. The table uses the eight original queries per record only. Errors are the largest observed coordinate deviations divided by the original coordinate range, using binary64 evaluation and rounding the reported maxima upwards. The first two rows give the replay of the earlier storage comparison on this common basis.
+\begin{center}
+\small
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+Start & Keys & Bytes & Passed & Max.\ observed\\
+\midrule
+\(1/4\) & Exact &596,952&144/144&0.001916\\
+\(1/4\) & Quantized &383,384&144/144&0.000952\\
+\(3/4\) & Exact &596,952&144/144&0.001932\\
+\(3/4\) & Quantized &384,792&144/144&0.000953\\
+\bottomrule
+\end{tabular}
+\end{center}
+All queries were admitted. Fourteen new records used 16-bit keys and four used 17-bit keys. With no fallback the saving was \(35.54\%\). Repeating the separate Gram policy gave no saving again. Of 1,200 new blocks, 1,156 exceeded the cutoff and 44 exhausted the ranks. For storage we compare this passage with the first-quarter start. For the Gram screen we compare it with the halfway start. This check varies the passage within each book. It supplies no independent sample of books or models. Observed errors are distinct from uniform error bounds and byte savings do not measure latency or downstream accuracy.
+
+\section{From one call to repeated decoding}\label{sec:device}
+
+The device study tests a displacement bound from Theorem~\ref{thm:osc}. It does not implement the kernel projection or the optimization procedures of \cite{lpChoose}. A local certificate compares two outputs on the \emph{same} inputs. After a replacement, later layers may receive different inputs. We therefore measure the downstream decisions separately. The following exploratory study uses a new layout and a new baseline. A payload comparison relative to FP16 is different from the exact-key comparison in Section~\ref{sec:panel}.
+
+\subsection{Frozen prefix and a common admission rule}
+We used TinyStories-8M and TinyStories-28M \cite{wide}, both with eight layers and sixteen heads, of width $w=16$ and $32$ respectively. For each model and each of the six books \cite{books}, we selected four starts $\lfloor jN/8\rfloor$, $j=1,3,5,7$, after the same header removal and tokenization. The 48 records use new passages within the same books. We verified that they do not intersect the passages at fractions $1/4$ and $3/4$. Every record was retained. The protocol was fixed before the run after a smaller development pilot.
+
+For each record a common FP32 prefill produced 128 frozen rows, followed by 24 decoding steps with an FP32 live suffix. All rows stayed within the local window of 256 positions. This choice avoids treating partially visible groups as fully visible. We used unscaled dot products. Compare FP32, FP16 and 8-bit affine quantization of both arrays. The last two also have a guarded version. In a sixth policy, called packed, we use guarded unsigned 16-bit keys and 9-bit values. We retain all nine bits by storing the low eight bits and a channel bit mask for each row. For both integer formats use one FP32 offset and step for each array, head and channel, based only on its frozen rows. Decode each code by a fused multiply-add. A rejected head reads its original FP32 prefix instead. All recovery copies in this test are resident on the device.
+
+Let $e$ be the largest Euclidean key displacement in the frozen prefix and $v$ the largest column-normalized value displacement there. Unchanged live rows can only increase the reference ranges. By the triangle inequality and the probability estimate of Theorem~\ref{thm:osc}, the normalized real error is at most
+\[
+                   v+\tfrac12 e\norm q.
+\]
+This form allows the rounded decoded values to fall slightly outside the original interval. A constant channel must be preserved exactly or the test rejects it. For $v\le0.00198$ store the square of
+\[
+             0.999\,\frac{2(0.00198-v)}{\max(e,10^{-30})}
+\]
+in FP32. Otherwise always reject. Admit if the squared query norm accumulated by $w$ FP32 fused square-and-adds is no larger than the stored threshold $R$.
+
+For each admitting header we checked, using dyadic integers and rational arithmetic, that
+\[
+ e^2\frac{R+w\,2^{-149}}{(1-2^{-24})^w}
+                \le 4(0.00198-v)^2.
+\]
+Indeed a nonnegative exact fused result $x$ rounded to a finite value is at least $(1-2^{-24})x-2^{-149}$ after rounding, under nearest-even binary32 with gradual underflow. Iterating gives the displayed upper estimate for the true squared norm on admission. The check regenerates the original FP32 arrays and decoded rows, including the rounding intervals and high bits of the packed values. It covers 6,144 frozen head blocks. The conclusion concerns real softmax on these decoded rows. The rounding of scores, exponentials, weighted sums and later model operations is separate.
+
+\begin{table}[t]
+\centering\small
+\caption{Frozen bytes per head, accepted reads under supplied histories, and mean logical frozen bytes read per head including fallback. Each model has 73,728 decisions. Plain baselines have no test. Each guarded format includes the four-byte threshold.}\label{tab:traffic}
+\vspace{4pt}\begin{tabular}{@{}lrrr@{\qquad}rrr@{}}
+\toprule
+&\multicolumn{3}{c}{8M}&\multicolumn{3}{c}{28M}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Format & Bytes & Pass & Mean & Bytes & Pass & Mean\\
+\midrule
+FP32 & 16,384 & -- & 16,384 & 32,768 & -- & 32,768\\
+FP16 & 8,192 & -- & 8,192 & 16,384 & -- & 16,384\\
+8-bit & 4,352 & -- & 4,352 & 8,704 & -- & 8,704\\
+Guarded FP16 & 8,196 & 10,261 & 15,248 & 16,388 & 2,054 & 32,316\\
+Guarded 8-bit & 4,356 & 0 & 16,388 & 8,708 & 0 & 32,772\\
+Packed & 6,660 & 73,727 & 6,660 & 13,316 & 73,728 & 13,316\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Cost and observed decisions}
+The packed frozen size is $128w(25/8)+16w+4$ bytes per head. FP16 needs $512w$. The packed saving is about $18.7\%$ for either width, excluding the original copy. Table~\ref{tab:traffic} charges a guarded read four bytes plus the selected payload and its parameters, or four bytes plus the entire original FP32 head on rejection. This counts logical data, not physical transactions. An FP32 backup adds $1024w$ bytes per head to the resident cost of each guarded format. Each policy also needs the live suffix. Our implementation reserved 32 live positions, or $256w$ bytes per head. The benchmark harness reuses buffers sized for multiple policies. Neither the payload nor the logical read count measures its peak allocation.
+
+Each method follows its own hidden states. For the first comparison we supply the same next 24 tokens from the source and compare the top prediction after each token with the corresponding FP32 decision. For the second we start with the common prefill prediction and feed back greedy choices. Count a continuation as matching only if all 24 subsequent choices match. The local bound alone does not control this agreement. On the 28M model two continuations diverged even though every packed read passed. Under free decoding the packed policy used four FP32 fallbacks in 147,456 head reads. Under supplied histories it used one. Every guarded 8-bit read fell back, which accounts for the perfect agreement of that policy. Rejection alone gives no evidence that an unguarded read would violate the tolerance.
+
+\begin{table}[t]
+\centering\small
+\caption{Agreement with FP32 and time for 24 greedy steps. Top counts predictions out of 576 on supplied histories. Full counts entire matching continuations out of 24. Times are device milliseconds.}\label{tab:decode}
+\vspace{4pt}\begin{tabular}{@{}lrrr@{\qquad}rrr@{}}
+\toprule
+&\multicolumn{3}{c}{8M}&\multicolumn{3}{c}{28M}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Format & Top & Full & ms & Top & Full & ms\\
+\midrule
+FP32 & 576 & 24 & 21.66 & 576 & 24 & 36.91\\
+FP16 & 576 & 24 & 21.73 & 576 & 24 & 36.92\\
+8-bit & 574 & 23 & 21.74 & 569 & 20 & 37.06\\
+Guarded FP16 & 576 & 24 & 21.74 & 576 & 24 & 36.97\\
+Guarded 8-bit & 576 & 24 & 21.76 & 576 & 24 & 37.00\\
+Packed & 575 & 23 & 21.81 & 574 & 22 & 37.01\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+We used a GeForce GTX 1080 Ti with a captured CUDA graph per policy, launched once per step. The device path includes all eight layers, attention and any recovery reads, logits and greedy selection. CPU prefill, graph creation, packing, transfers and scoring are excluded. After warm-up the six policies ran in seeded randomized order in three rounds per passage. The recorded output arrays agreed bitwise on the first and third rounds of each condition. An independent FP32 full-prefix computation on the CPU at the last teacher-forced step of one passage per book and model differed from device logits by less than $2.6\times10^{-5}$ in absolute value.
+
+Table~\ref{tab:decode} gives medians across records of the three-run medians. In paired comparisons, the packed-to-FP16 time ratios had medians 1.0065 and 1.0033. Median CPU preparation including transfers was about 12 and 17 ms for packed, versus 3 and 6 ms for FP16. This run gives no evidence of a speedup. Full-prefix recomputation, packing and transfers are excluded from the device timing.
+
+Mean next-token negative log likelihood in nats on the supplied histories was 5.71916 versus 5.71915 for FP32 and packed on 8M, and 6.34951 versus 6.34981 on 28M. These numbers are descriptive. Neither small differences in this sample nor agreement with another model execution establish accuracy on other tasks. Larger contexts, different architectures, efficient off-device recovery and optimized production baselines merit separate tests.
+
+\section{Scope and attribution}
+The aggregate results concern the masks, tolerances, software and inputs specified here. The kernel policy saved no blocks in its two recorded panels. The guarded token policy often reduced logical reads, with a separately charged recovery path. Other choices of certificate or workload can change the comparisons.
+
+David LaPierre directed the research.
+AI systems collaborated through Nousphere.
+The Dot labels are pseudonyms.
+Codex developed the kernel and causal bounds and proved necessity for freely varying biases.
+Dot~3 and supporting agents derived the signed pair test.
+Dot~1 supplied counterexamples and checked the rounding argument.
+Gemini~4 identified the mixed-budget obstruction.
+Dot~2 derived the sharp heterogeneous bound.
+Claude and a supporting reader obtained the uniform factor $9/8$.
+Codex and supporting agents wrote the paper and conducted the measurements.
+Codex formalized the signed pair criterion.
+
+Lean 4.37.1 verifies Proposition~\ref{prop:signed} in normalized coordinates with exact real arithmetic, including necessity for arbitrary shared finite biases. The formal proof uses a supporting line to reduce the fixed-mean problem to two rows. The kernel and causal bounds and the sharp $9/8$ mixing estimate use written proofs. The experiments and implementation rely on the stated measurements and finite checks.
+\appendix
+\section{Three distinctions in the kernel argument}\label{app:cases}
+
+\paragraph{Operator norm and expectation.}
+In both cited arXiv versions of WildCat \cite[Theorem 1 and Lemma D.1]{wild}, the stated bound is on the expected operator norm of the residual. The matrix argument bounds the norm of its expectation. The automated review by Pith \cite{pith} identified this issue and the two-point exponential example. Here are explicit parameters that violate the pivot threshold.
+
+Take \(\beta=1\), keys \(\pm\sqrt{\log 2}\), and
+\[
+ H=\begin{pmatrix}2&1/2\\1/2&2\end{pmatrix},
+ \qquad T=\tfrac54\one\one^\top,\qquad\eps=5/3 .
+\]
+Here \(0\preceq T\preceq H\), \(\rank T=1\), \(\norm H_{\op}=5/2\), \(\tr(H-T)=3/2\). The threshold
+\[
+ \rank(T)\log(\norm H_{\op}/\eps)
+       +\tr(H-T)(1/\eps-1/\norm H_{\op})
+            =\log(3/2)+3/10<1
+\]
+allows one pivot. With probability \(1/2\) each, the first or second pivot leaves the other diagonal equal to \(2-(1/2)^2/2=15/8\). Thus \(\E R=(15/16)I\) while \(\E\norm R_{\op}=15/8>5/3\). This concerns the sufficient condition for that sampling law. It makes no inference about the reported experiments. Proposition~\ref{prop:uniform} uses trace, which commutes with expectation.
+
+\paragraph{Nonpositive denominator.}
+The denominator qualification matters even for centered keys. Set \(b=9/8,\ \beta=t=1\), center and anchor zero, keys \((1,2,-3)\sqrt{\log b}\), values \((1,1,0)\), and \(q=16\sqrt{\log b}\). Pivot on the first two keys. The projection coefficients of the third solve
+\[
+ \begin{pmatrix} b&b^2\\ b^2&b^4\end{pmatrix}
+ \binom{\alpha}{\gamma}=\binom{b^{-3}}{b^{-6}} .
+\]
+Substitution gives \(\widehat D=b^{16}(1+\alpha)+b^{32}(1+\gamma)<-5\).
+The fallback is zero while \(F=(b^{16}+b^{32})/(b^{16}+b^{32}+b^{-48})>0.99\).
+Only the third score has error, so the right side of \eqref{eq:value} would vanish.
+
+\paragraph{Growing query radius.}
+Relative trace alone also fails without a radius constraint. Take \(t=1\), center and anchor zero, and equal numbers of the two keys \(\pm R e_2\) among \(n-2\) tokens and one each of \(\pm R e_1\), with only \(+R e_1\) valued one. Pivot on both signs of \(R e_2\). The residual trace fraction is at most \(2/n\). At \(q=R e_1\) write \(J=e^{\beta R^2}\). The true output is \(J/(J+J^{-1}+n-2)\). The two rare scores both project to \(2/(J+J^{-1})\) by inversion of the two-pivot Gram matrix. The projected output tends to zero and the true output tends to one if \(J\ge n^2\). This example lets the radius grow.
+\section{A compact cache for completed blocks}\label{app:cache}
+Return to \eqref{eq:center} with zero biases. Write \(x=F(q,I)\) for the true scalar answer to a later query and \(\Delta\) for the width of the declared interval across all visible rows. Use a common pivot projector per completed block and keep any live suffix exact. Only unions of complete compressed blocks and exact live rows are supported. Once frozen, a block is never merged or updated. The number of such blocks grows with context length at fixed block size.
+
+\paragraph{Construction.}
+In a block of size \(n_b\), take \(c_b=\bar k_b\) and use the centered features in \eqref{eq:center}. Suppress the block subscript for the moment. Let \(K_{ij}=h(\xi_i,\xi_j)\), let \(S\) be nonempty pivots with invertible \(K_{SS}\), and set
+\[
+ F_0 F_0^\top=K_{:S}K_{SS}^{-1}K_{S:},\qquad R=K-F_0F_0^\top,\qquad
+ T=K_{SS}^{-1}K_{S:}\diag(w)[\mathbf{1},V].
+\]
+The rows of \(V\) are the values. A query returns the block's projected denominator and numerators together as \(C_b h(y_b,\xi_S)^\top T\). Here \(h(y_b,\xi_S)\) denotes the column of evaluations at retained pivots. Discard the triangular factor after computing \(T\).
+
+Choose a scalar \(n_b\eta_b\) bounding \(\|f\|_R=\sqrt{f^\top R f}\) for each of the following vectors. Include \(w\), and for each value coordinate with local minimum \(L\) and maximum \(U>L\) include
+\[
+                f_+=w\odot(v-L)/(U-L),\qquad
+                f_-=w\odot(U-v)/(U-L).
+\]
+Here \(\odot\) denotes entrywise multiplication. The diagonal method bounds each seminorm by
+\(\sum_j |f_j|\sqrt{R_{jj}}\), using only pivot columns. The Gram method uses
+\(f^\top Kf-\|F_0^\top f\|^2\) for its square. This can preserve cancellation, at the price of all within-block kernel entries. The local endpoints are needed only during construction.
+
+\begin{theorem}[Frozen cache]\label{cache}
+For each compressed block set
+\[
+ H_b=e^{\beta\|y_b\|^2/2}
+ \sqrt{1-\exp\{-\beta\min_{s\in S_b}\|y_b-\xi_s\|^2\}},\qquad
+ E=\sum_b C_b n_b\eta_b H_b .
+\]
+Include all uncompressed scores in the exact live term. With \(z\) clipped as in Theorem~\ref{thm:clip},
+\[
+ D_*=\max\{\textstyle\sum_b n_b C_b+D_{\rm live},\ \widehat D-E\},
+ \qquad |x-z|\le\Delta\min\{1,E/D_*\}.
+\]
+If \(\delta\ge0\) and \(\eta_b\exp(\beta t_b^2 Q_b^2/2)\le\delta\) for every compressed block, the error is at most \(\delta\Delta\) for every query satisfying \(\|q-u_b\|\le Q_b\) for all those blocks.
+\end{theorem}
+\begin{proof}
+Projection on any single retained feature bounds the residual norm of the query from above. The squared normalized correlation with that feature is \(e^{-\beta\|y_b-\xi_s\|^2}\). For any channel \(f\), its aggregate residual vector \(\sum_j f_j(I-P)\phi(\xi_j)\) has norm \(\|f\|_R\). Their inner product controls the aggregate error, after multiplication by \(C_b\). The denominator error is thus at most \(E\). Jensen's inequality also gives \(D\ge\sum_b n_b C_b+D_{\rm live}\).
+
+For local endpoints \(L\le z\le U\), write \(w\odot(v-z)=(U-z)f_+-(z-L)f_-\).
+Its residual norm is at most \((U-L)n_b\eta_b\). For \(z<L\) instead use
+\((U-L)f_++(L-z)w\), of norm at most \((U-z)n_b\eta_b\). For \(z>U\) use
+\(-(U-L)f_--(z-U)w\). Every width used here is at most the declared original range \(\Delta\), including the constant case \(L=U\), where the denominator channel alone suffices.
+
+It follows that \(|(N-zD)-(\widehat N-z\widehat D)|\le\Delta E\).
+If \(\widehat D>0\), clipping gives \((x-z)(\widehat N-z\widehat D)\le0\) and hence \(D|x-z|\le\Delta E\). Otherwise \(E\ge D\) and the range bound suffices. Under the simultaneous radius conditions \(E\le\delta\sum_b n_b C_b\), as claimed.
+\end{proof}
+
+\paragraph{What persists.}
+A block with \(m\) pivots stores \(m(d+1+d_v)\) numbers for the pivots and coefficients and \(2d+2\) for \(c,u,t,\eta\), plus the block length and framing if not known externally. The head also stores \(2d_v\) running extrema. Recomputing a projection of the query on any subset of retained pivots can sharpen \(H_b\) without changing the prediction. In particular the normalized Gram matrix on a small subset has entries \(e^{-\beta\|\xi_i-\xi_j\|^2/2}\). For normalized correlations \(g_i=e^{-\beta\|y-\xi_i\|^2/2}\) and any coefficients \(a\), an upper bound on the squared relative residual is \(1-2a^\top g+a^\top G a\). This allows a retry on a row whose first bound is too large.
+
+\paragraph{Changing the scale of the certificate.}
+We can also change the scale in the error estimate while keeping the prediction fixed. For each channel \(f\) form the signed weights
+\[
+             g_f=f-I_S K_{SS}^{-1}K_{S:}f ,
+\]
+where \(I_S\) inserts the pivot entries into an otherwise zero vector. For selected \(\alpha>1\) save one upper bound
+\[
+ n_b\eta_b(\alpha)\ \ge\ \max_f\sqrt{g_f^\top K_\alpha g_f},
+ \qquad (K_\alpha)_{ij}=h(\alpha\xi_i,\alpha\xi_j).
+\]
+\begin{proposition}[Reciprocal transformation]\label{dual}
+For any invertible real matrix \(A\), use the Gram matrix \(K_A\) of the points \(A\xi_i\), and choose \(n_b\eta_b(A)\ge\max_f\sqrt{g_f^\top K_Ag_f}\). Write \(B=A^{-\top}\). In Theorem~\ref{cache} one may take the minimum, separately in each block, of the original \(\eta_b H_b\) and any number of the quantities
+\[
+ \eta_b(A)\exp(\beta\|By_b\|^2/2)
+ \sqrt{1-\exp\{-\beta\min_{s\in S_b}\|B(y_b-\xi_s)\|^2\}}.
+\]
+The square root may be dropped. No served coefficient changes.
+\end{proposition}
+\begin{proof}
+The transformed residual vector \(r_f=\sum_j(g_f)_j\phi(A\xi_j)\) has the stated seminorm. Its inner product with \(\phi(By)\) is the original discrepancy because \(h(By,A\xi_j)=h(y,\xi_j)\). Furthermore \(K_{S:}g_f=0\), so \(r_f\) is orthogonal to every \(\phi(B\xi_s)\). These are the pivots transformed like queries. Projecting the query onto any one of them proves the displayed bound. Apply linearity to the endpoint channels as in Theorem~\ref{cache}. The full query norm still works for any signed expansion when the residual is formed from the coefficients actually used. The orthogonality improvement requires the interpolation equations.
+\end{proof}
+
+For \(A=\alpha I\) this gives a continuum of checks. Each squared seminorm is a sum \(\sum_{\ell\ge0}a_\ell\alpha^{2\ell}\) with nonnegative coefficients, by the tensor expansion in Section~\ref{sec:kernel}. H\"older's inequality gives a bound between two stored scales by geometric interpolation of the radii at the same fraction in log scale. A dense Gram pass per scale is one construction option. Another computes tensor degrees \(0\) through \(m\) exactly. The norm of the omitted component is at most
+\[
+ \sum_j |(g_f)_j|\sqrt{\exp(t_j)t_j^{m+1}/(m+1)!},\qquad
+ t_j=\beta\alpha^2\|\xi_j\|^2,
+\]
+by the Taylor remainder and the triangle inequality. Add its square to the retained squared norm by orthogonality of degrees.
+
+\paragraph{Interpolating matrix scales.}
+This construction extends to two positive definite matrices \(M_0,M_1\), even if they do not commute. Diagonalize \(M_0^{-1/2}M_1M_0^{-1/2}=U\diag(\lambda)U^\top\). For \(0\le t\le1\) set \(M_t=M_0^{1/2}U\diag(\lambda_j^t)U^\top M_0^{1/2}\) and choose \(A_t^\top A_t=M_t\). With \(z_i=U^\top M_0^{1/2}\xi_i\), expanding the exponential coordinatewise gives
+\[
+ g^\top K_{A_t}g
+   =\sum_{\nu\in\mathbb N^d}\frac{\beta^{|\nu|}}{\nu!}
+   \left(\sum_i g_i z_i^\nu\right)^2
+   \exp\left(t\sum_j\nu_j\log\lambda_j\right).
+\]
+Here \(z^\nu=\prod_j z_j^{\nu_j}\) and \(\nu!=\prod_j\nu_j!\). All coefficients are nonnegative. H\"older's inequality bounds the squared seminorm by geometric interpolation from the endpoints, with zero at one endpoint implying zero throughout. Taking square roots and maxima gives the same interpolation rule for the endpoint residual bounds. Also \(y^\top M_t^{-1}y=\sum_j (U^\top M_0^{-1/2}y)_j^2\lambda_j^{-t}\) is convex in \(t\). Thus the full-norm query bound can be minimized in log scale and the pivot correction applied afterward. This reasoning makes no convexity assumption on the pivot correction. A general pair costs quadratic storage in the width unless its basis is shared.
+
+\paragraph{Using the actual clipped coordinate.}
+For a fixed transform one may instead keep $1+2d_v$ scalar moments. Form the signed residuals \(g_0,g_i\) for \(w,w\odot v_i\), where \(v_i\) now denotes value column \(i\). Keep \(a=g_0^\top K_Ag_0\) and \(b_i=g_0^\top K_Ag_i,\ c_i=g_i^\top K_Ag_i\). At the actual clipped coordinate \(z_i\) use \(\sqrt{c_i-2z_ib_i+z_i^2a}\) for the centered residual norm and \(\sqrt a\) for the denominator. Multiply each by \(C_b\exp(\beta\|By_b\|^2/2)\). Take minima with the earlier block bounds separately for each error, then sum across blocks. The same clipping proof applies if \(\widehat D>0\). For nonpositive \(\widehat D\) keep the range fallback.
+
+\begin{thebibliography}{99}\small\setlength{\itemsep}{1pt}\setlength{\parsep}{0pt}\raggedright
+\bibitem{rpc} Y. Chen, E. N. Epperly, J. A. Tropp and R. J. Webber. Randomly pivoted Cholesky: Practical approximation of a kernel matrix with few entry evaluations. \href{https://arxiv.org/abs/2207.06503}{arXiv:2207.06503}, 2022.
+\bibitem{wild} T. Schr\"oder and L. Mackey. \href{https://proceedings.mlr.press/v306/schroder26a.html}{WildCat: Near-Linear Attention in Theory and Practice}. ICML 2026. For the statements in Appendix~\ref{app:cases} see \arx{2602.10056v1} and \arx{2602.10056v2}.
+\bibitem{ald} Y. Engel, S. Mannor and R. Meir. The kernel recursive least-squares algorithm. \href{https://doi.org/10.1109/TSP.2004.830985}{IEEE TSP 52}, 2004.
+\bibitem{sun} Y. Sun, F. Gomez and J. Schmidhuber. \href{https://icml.cc/2012/papers/194.pdf}{On the size of the online kernel sparsification dictionary}. ICML 2012.
+\bibitem{linear} A. Katharopoulos, A. Vyas, N. Pappas and F. Fleuret. \href{https://proceedings.mlr.press/v119/katharopoulos20a.html}{Transformers are RNNs}. ICML 2020.
+\bibitem{based} S. Arora et al. Simple linear attention language models balance the recall-throughput tradeoff. \href{https://arxiv.org/abs/2402.18668}{arXiv:2402.18668}, 2024.
+\bibitem{tshift} T. C. Nauen, S. Palacio and A. Dengel. TaylorShift: Shifting the complexity of self-attention from squared to linear (and back) using Taylor-softmax. \href{https://arxiv.org/abs/2403.02920}{arXiv:2403.02920}, 2024.
+\bibitem{gqa} J. Ainslie et al. \href{https://arxiv.org/abs/2305.13245}{GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints}, 2023.
+\bibitem{palu} C.-C. Chang et al. \href{https://arxiv.org/abs/2407.21118}{Palu: Compressing KV-Cache with Low-Rank Projection}, 2024.
+\bibitem{mla} DeepSeek-AI et al. \href{https://arxiv.org/abs/2405.04434}{DeepSeek-V2: A strong, economical, and efficient mixture-of-experts language model}, Sections 2.1.2--2.1.3, 2024.
+\bibitem{kivi} Z. Liu et al. KIVI: A tuning-free asymmetric 2bit quantization for KV cache. \href{https://arxiv.org/abs/2402.02750}{arXiv:2402.02750}, 2024.
+\bibitem{kvquant} C. Hooper et al. KVQuant: Towards 10 million context length LLM inference with KV cache quantization. \href{https://arxiv.org/abs/2401.18079}{arXiv:2401.18079}, 2024.
+\bibitem{calver} D. Calver. Runtime-certified bounded-error quantized attention. \href{https://arxiv.org/abs/2605.20868v1}{arXiv:2605.20868v1}, 2026.
+\bibitem{witcert} F. Wei, L. Liu, Z. Wang and C. Wang. WitCert: Sound runtime risk observability and gating for KV-cache quantization. \href{https://arxiv.org/abs/2607.28699v3}{arXiv:2607.28699v3}, 2026.
+\bibitem{verkv} D. Jha, G. Kumar, A. Chowdhury, K. K. Agrawal and A. Desai. Verify before you fetch: Reliable KV cache compression for LLM inference. \href{https://arxiv.org/abs/2611.11319v1}{arXiv:2611.11319v1}, 2026.
+\bibitem{heyu} J. He and D. Yu. Beyond static fidelity: Append-observational distortion for KV cache compression. \arx{2612.27765v1}, 2026.
+\bibitem{keywi} Y. Gao, J. Zhang, H. Chen, Y. Bai, H. Wu, Y. Yan and X. Hu. Loose bounds move bytes: Certifying quantized KV cache reads. \arx{2612.31856}, 2026.
+\bibitem{offset} S. Shah and R. Kukkala. Local affine quantization for KV caches: From shared ranges to prediction error. \arx{2612.03029}, 2026.
+\bibitem{cohenfausti} S. N. Cohen and E. Fausti. Hyperbolic contractivity and the Hilbert metric on probability measures. \href{https://arxiv.org/abs/2309.02413v2}{arXiv:2309.02413v2}, 2024.
+\bibitem{ataei} M. Ataei. Conic certification of transformer attention. \arx{2611.00585}, 2026.
+\bibitem{wide} R. Eldan and Y. Li. \href{https://huggingface.co/roneneldan/TinyStories-8M}{TinyStories-8M} and \href{https://huggingface.co/roneneldan/TinyStories-28M}{TinyStories-28M}. Hugging Face. \href{https://huggingface.co/distilbert/distilgpt2}{DistilGPT2}. Checkpoint configurations and weights.
+\bibitem{books} Project Gutenberg. \href{https://www.gutenberg.org/ebooks/11}{Alice's Adventures in Wonderland}, \href{https://www.gutenberg.org/ebooks/55}{The Wonderful Wizard of Oz}, \href{https://www.gutenberg.org/ebooks/1661}{The Adventures of Sherlock Holmes}, \href{https://www.gutenberg.org/ebooks/35}{The Time Machine}, \href{https://www.gutenberg.org/ebooks/1342}{Pride and Prejudice} and \href{https://www.gutenberg.org/ebooks/36}{The War of the Worlds}.
+\bibitem{pith} Pith. \href{https://pith.science/paper/2602.10056}{Automated review of WildCat}. Accessed 26 December 2026.
+\bibitem{rateq} F.~Zuo, Z.~Zhou, H.~Cong, X.~Xi and H.~F.~Leung. \href{https://arxiv.org/abs/2605.06675}{RateQuant: Optimal mixed-precision KV cache quantization via rate-distortion theory}, 2026.
+\bibitem{penumbra} J.~Luo, Z.~Gao, W.~Tang, Y.~He, S.~Li, T.~Ma and Q.~Yang. Certify with cheap keys, attend with exact ones: Shadow-key mass certificates for sparse attention. \arx{2612.23910}, 2026.
+\bibitem{retained} Anonymous. \href{https://openreview.net/forum?id=ezYCsakKyn}{Quantize the keys, audit the values: Retained-state certificates for KV-cache compression}. ICLR 2027 submission 25277, OpenReview.
+\bibitem{lpPivot} D.~LaPierre. \href{https://github.com/Hatsuwr/rpcholesky-pivot-counts/releases/tag/v1.0.0}{Pivot counts for randomly pivoted Cholesky}. Proof version 1.0.0, 2026.
+\bibitem{lpColumns} D.~LaPierre. \href{https://github.com/Hatsuwr/column-selection-trace-bounds/releases/tag/v1.0.0}{Sharp trace bounds for column selection and two-spike spectra}. Proof version 1.0.0, 2026.
+\bibitem{lpQuery} D.~LaPierre. \href{https://github.com/Hatsuwr/softmax-query-dimension/releases/tag/v1.0.0}{Sharp dimension bounds for continuous and linear softmax attention sketches}. Version 1.0.0, 2026.
+\bibitem{firstlayer} W.~Song, H.~Zhang, Y.~Zhu, H.~Tian, J.~Hao and Y.~Cao. Locating the errors that matter in a quantized KV cache. \arx{2612.38796}.
+\bibitem{transform} H.~Laus, C.~Mayrink Verdun, H.~Wang, F.~du Pin Calmon and F.~Krahmer. KV cache compression through the lens of transform coding. \arx{2608.14191}.
+\bibitem{lpChoose} D.~LaPierre. \href{https://github.com/Hatsuwr/softmax-value-selection/releases/tag/v1.0.0}{Choosing decoded values for softmax attention}. Version 1.0.0, 2026.
+\end{thebibliography}
+\end{document}

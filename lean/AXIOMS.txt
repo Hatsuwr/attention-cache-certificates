@@ -1,0 +1,23 @@
+Lean (version 4.37.1, x86_64-w64-windows-gnu, commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release)
+Mathlib 58f6e1abecd1dd1ec62c854c5c1d0aa266502bcf
+Source CacheCheck.lean
+
+'Cache.cone_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.unit_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.test_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.slope' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.two_rows' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.pair_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.signed_iff_zero' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.signed_bound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.exact_signed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.test_mono' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.ordered_pairs' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.uniform_signed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.uniform_absolute' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.weight_pos' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.simplex' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.realize' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.change_measure' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.radial' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Cache.signed_pair_test' depends on axioms: [propext, Classical.choice, Quot.sound]
